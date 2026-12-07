@@ -1,0 +1,181 @@
+x-java: &java
+  healthcheck:
+    test: [CMD, wget, -qO-, 'http://localhost:8080/health']
+    interval: 3s
+    timeout: 4s
+    retries: 20
+    start_period: 120s
+
+x-boot-jar: &boot-jar
+  context: ../..
+  dockerfile: services/api-tests/Dockerfile
+
+x-environment: &environment
+  SERVER_PORT: '8080'
+  PORT: '8080'
+  JAVA_TOOL_OPTIONS: '-Xms32m -Xmx192m -XX:MaxMetaspaceSize=160m -XX:ActiveProcessorCount=2'
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: '5432'
+  POSTGRES_DB: smp_e2e
+  POSTGRES_USER: smp
+  POSTGRES_PASSWORD: smp
+  SPRING_FLYWAY_BASELINE_ON_MIGRATE: 'true'
+  SPRING_FLYWAY_BASELINE_VERSION: '0'
+  SPRING_RABBITMQ_HOST: rabbitmq
+  SPRING_RABBITMQ_USERNAME: smp
+  SPRING_RABBITMQ_PASSWORD: smp
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: smp_e2e
+      POSTGRES_USER: smp
+      POSTGRES_PASSWORD: smp
+    ports: ['127.0.0.1::5432']
+    volumes: ['database:/var/lib/postgresql/data']
+    healthcheck:
+      test: [CMD, pg_isready, -h, localhost, -U, smp, -d, smp_e2e]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    environment:
+      RABBITMQ_DEFAULT_USER: smp
+      RABBITMQ_DEFAULT_PASS: smp
+    healthcheck:
+      test: [CMD, rabbitmq-diagnostics, -q, check_running]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.13.0
+    ports: ['127.0.0.1::8474']
+
+  card-management:
+    <<: *java
+    platform: ${PRACTICE7_PLATFORM:-linux/amd64}
+    build:
+      <<: *boot-jar
+      args: {SERVICE: card-management}
+    environment:
+      <<: *environment
+      SPRING_FLYWAY_TABLE: card_schema_history
+    depends_on:
+      postgres: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+
+  authorization:
+    <<: *java
+    platform: ${PRACTICE7_PLATFORM:-linux/amd64}
+    build:
+      <<: *boot-jar
+      args: {SERVICE: authorization}
+    environment:
+      <<: *environment
+      CARD_MGMT_URL: http://card-management:8080
+      BIN_LOOKUP_URL: http://bin-lookup:8080
+    depends_on:
+      postgres: {condition: service_healthy}
+      card-management: {condition: service_started}
+      bin-lookup: {condition: service_started}
+
+  bin-lookup:
+    <<: *java
+    build:
+      <<: *boot-jar
+      args: {SERVICE: bin-lookup}
+    environment: *environment
+    healthcheck:
+      test: [CMD, wget, -qO-, 'http://localhost:8080/actuator/health']
+      interval: 3s
+      timeout: 4s
+      retries: 20
+      start_period: 30s
+
+  merchant-acquirer:
+    <<: *java
+    build:
+      <<: *boot-jar
+      args: {SERVICE: merchant-acquirer}
+    environment:
+      <<: *environment
+      SPRING_FLYWAY_TABLE: merchant_schema_history
+      GATEWAY_URL: http://gateway:8080
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  transaction-logger:
+    <<: *java
+    build:
+      <<: *boot-jar
+      args: {SERVICE: transaction-logger}
+    environment: *environment
+    depends_on:
+      postgres: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+
+  notification-service:
+    <<: *java
+    build:
+      <<: *boot-jar
+      args: {SERVICE: notification-service}
+    environment:
+      <<: *environment
+      SPRING_FLYWAY_TABLE: flyway_schema_history_notification
+    ports: ['127.0.0.1::8080']
+    healthcheck:
+      test: [CMD, wget, -qO-, 'http://localhost:8080/actuator/health']
+      interval: 3s
+      timeout: 4s
+      retries: 20
+      start_period: 30s
+    depends_on:
+      postgres: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+
+  switch:
+    <<: *java
+    platform: ${PRACTICE7_PLATFORM:-linux/amd64}
+    build:
+      <<: *boot-jar
+      args: {SERVICE: switch}
+    environment:
+      <<: *environment
+      AUTH_URL: http://authorization:8080
+      LOGGER_URL: http://transaction-logger:8080
+      MERCHANT_URL: http://merchant-acquirer:8080
+      SPRING_RABBITMQ_HOST: toxiproxy
+    depends_on:
+      authorization: {condition: service_started}
+      transaction-logger: {condition: service_started}
+      merchant-acquirer: {condition: service_started}
+      toxiproxy: {condition: service_started}
+
+  gateway:
+    <<: *java
+    build:
+      <<: *boot-jar
+      args: {SERVICE: gateway}
+    environment:
+      <<: *environment
+      SWITCH_URL: http://switch:8080
+      AUTH_URL: http://authorization:8080
+      CARD_MGMT_URL: http://card-management:8080
+      LOGGER_URL: http://transaction-logger:8080
+      MERCHANT_SIM_URL: http://merchant-acquirer:8080
+    ports: ['127.0.0.1::8080']
+    healthcheck:
+      test: [CMD, wget, -qO-, 'http://localhost:8080/actuator/health']
+      interval: 3s
+      timeout: 4s
+      retries: 20
+      start_period: 30s
+    depends_on:
+      switch: {condition: service_started}
+
+volumes:
+  database:
