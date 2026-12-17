@@ -162,6 +162,7 @@ public class TerminalSimulatorService {
                     TransactionTask task = taskGenerator.generateSingleTask(transactionType);
                     executor.submit(() -> {
                         if (!circuitBreaker.isCallAllowed()) {
+                            gatewayClient.reportSkippedLoadRequest();
                             return;
                         }
                         try {

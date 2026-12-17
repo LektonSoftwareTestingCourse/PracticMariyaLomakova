@@ -3,6 +3,7 @@ package com.processing.e2e.tests;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.qameta.allure.Allure;
 import io.restassured.config.RestAssuredConfig;
 import io.restassured.response.Response;
 import io.restassured.specification.RequestSpecification;
@@ -237,6 +238,7 @@ final class Practice7Support {
     }
 
     static final class Evidence implements AutoCloseable {
+        private static final List<String> SNAPSHOTS = List.of("initial", "before", "afterFirst", "after");
         private final String scenario;
         private final Map<String, Object> values = new LinkedHashMap<>();
 
@@ -256,6 +258,27 @@ final class Practice7Support {
             Files.createDirectories(directory);
             Files.writeString(directory.resolve(scenario + ".json"),
                     JSON.writerWithDefaultPrettyPrinter().writeValueAsString(values) + System.lineSeparator());
+            Allure.getLifecycle().updateTestCase(test -> test.setName(scenario + " " + test.getName()));
+            Map<String, Object> responses = new LinkedHashMap<>();
+            Map<String, Object> snapshots = new LinkedHashMap<>();
+            values.forEach((name, value) -> {
+                if (name.endsWith("Response")) {
+                    responses.put(name, value);
+                }
+                if (SNAPSHOTS.contains(name)) {
+                    snapshots.put(name, value);
+                }
+            });
+            attach("Ответы HTTP", responses);
+            attach("Состояние данных", snapshots);
+            if (values.containsKey("trace")) {
+                attach("Асинхронный след", values.get("trace"));
+            }
+        }
+
+        private static void attach(String name, Object data) throws JsonProcessingException {
+            Allure.addAttachment(name, "application/json",
+                    JSON.writerWithDefaultPrettyPrinter().writeValueAsString(data), ".json");
         }
     }
 }

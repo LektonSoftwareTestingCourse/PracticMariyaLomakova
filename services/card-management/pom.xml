@@ -23,31 +23,37 @@
     </properties>
 
     <dependencies>
-        <!-- Common Module -->
+        <dependency>
+            <groupId>io.qameta.allure</groupId>
+            <artifactId>allure-junit5</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- Общий модуль -->
         <dependency>
             <groupId>com.processing</groupId>
             <artifactId>common</artifactId>
         </dependency>
 
-        <!-- Web (REST API) -->
+        <!-- Веб-слой (REST API) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
 
-        <!-- Validation -->
+        <!-- Валидация -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
         </dependency>
 
-        <!-- Actuator (health, metrics) -->
+        <!-- Actuator (проверка состояния и метрики) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
 
-        <!-- Database -->
+        <!-- База данных -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-jpa</artifactId>
@@ -58,7 +64,7 @@
             <scope>runtime</scope>
         </dependency>
 
-        <!-- RabbitMQ (async messaging) -->
+        <!-- RabbitMQ (асинхронный обмен сообщениями) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-amqp</artifactId>
@@ -111,12 +117,12 @@
             <version>${datafaker.version}</version>
         </dependency>
 
-        <!-- Prometheus metrics export -->
+        <!-- Экспорт метрик в Prometheus -->
         <dependency>
             <groupId>io.micrometer</groupId>
             <artifactId>micrometer-registry-prometheus</artifactId>
         </dependency>
-        <!-- Mappers -->
+        <!-- Преобразование моделей -->
         <dependency>
             <groupId>org.mapstruct</groupId>
             <artifactId>mapstruct</artifactId>
@@ -124,7 +130,7 @@
             <scope>compile</scope>
         </dependency>
 
-        <!-- REST API integration testing -->
+        <!-- Интеграционное тестирование REST API -->
         <dependency>
             <groupId>io.rest-assured</groupId>
             <artifactId>rest-assured</artifactId>
@@ -175,7 +181,7 @@
                             <artifactId>mapstruct-processor</artifactId>
                             <version>${mapstruct.version}</version>
                         </path>
-                        <!-- For CriteriaBuilder -->
+                        <!-- Для CriteriaBuilder -->
                         <path>
                             <groupId>org.hibernate.orm</groupId>
                             <artifactId>hibernate-jpamodelgen</artifactId>

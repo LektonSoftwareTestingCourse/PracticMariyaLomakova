@@ -1,8 +1,8 @@
 name: CI Pipeline
 
 # Каждый студент работает в своём отдельном репозитории (Practic{Имя}{Фамилия}).
-# Это ЛЁГКИЙ пайплайн: он гоняется на каждый push и проверяет только линтеры,
-# компиляцию Java-модулей и сборку frontend. Секреты и вход в registry не требуются.
+# Основные проверки — линтеры, сборка Java и frontend, unit-тесты и JaCoCo.
+# Ветка practice-8 дополнительно запускает E2E и публикует единый Allure.
 #
 # Тяжёлые проверки (docker build + smoke/e2e/load-smoke) вынесены в
 # practice-run.yml и запускаются вручную через workflow_dispatch — см.
@@ -16,12 +16,15 @@ on:
   push:
     branches:
     - '**'
-    paths-ignore:
-    - 'docs/**'
-    - 'tz/**'
-    - '**/*.md'
-    - '**/*.puml'
-    - '**/*.png'
+    paths:
+    - '**'
+    - '!docs/**'
+    - '!tz/**'
+    - '!**/*.md'
+    - '!**/*.puml'
+    - '!**/*.png'
+    - 'docs/practice-8/**'
+  workflow_dispatch:
   pull_request:
     branches: [ main ]
     paths:
@@ -35,10 +38,10 @@ on:
     - 'scripts/load-smoke.sh'
     - 'tz/**'
 
-# Отменяем предыдущие незавершённые прогоны в том же репозитории/ветке.
+# В практике 8 текущие прогоны не отменяются, чтобы следующий отчёт мог восстановить историю.
 concurrency:
   group: ci-${{ github.repository }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/practice-8' }}
 
 jobs:
   base-lint:
@@ -110,6 +113,136 @@ jobs:
         name: jacoco-report-${{ matrix.service }}
         path: services/${{ matrix.service }}/target/site/jacoco/
         if-no-files-found: error
+        overwrite: true
+
+    - name: Upload unit Allure results for Practice 8
+      if: ${{ always() && matrix.jacoco && github.ref == 'refs/heads/practice-8' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: allure-results-java-${{ matrix.service }}
+        path: services/${{ matrix.service }}/target/allure-results/
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 30
+
+  e2e-tests:
+    if: github.ref == 'refs/heads/practice-8'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: '21'
+        cache: maven
+        cache-dependency-path: services/**/pom.xml
+    - name: Run the ordinary Practice 7 E2E suite
+      run: bash scripts/run-practice-7.sh normal
+    - name: Upload E2E diagnostics
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: practice-8-e2e-diagnostics
+        path: target/practice-7/
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 30
+    - name: Upload E2E Allure results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: allure-results-e2e
+        path: services/e2e-tests/target/allure-results/
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 30
+
+  allure-report:
+    if: ${{ !cancelled() && github.ref == 'refs/heads/practice-8' }}
+    needs: [java-services, e2e-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: '21'
+    - name: Download test results
+      uses: actions/download-artifact@v4
+      with:
+        pattern: allure-results-*
+        path: report-input
+    - name: Download JaCoCo XML
+      uses: actions/download-artifact@v4
+      with:
+        pattern: jacoco-report-*
+        path: report-input
+    - name: Restore history from the newest earlier run with an artifact
+      env:
+        GH_TOKEN: ${{ github.token }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        runs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+          -f branch="$GITHUB_REF_NAME" -f status=completed -F per_page=30)
+        previous=$(jq -r --argjson number "$GITHUB_RUN_NUMBER" \
+          '.workflow_runs | map(select(.run_number < $number)) | sort_by(-.run_number) | .[].id' <<< "$runs")
+        for run in $previous; do
+          artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?name=allure-history" \
+            --jq '.artifacts[] | select(.expired == false) | .id')
+          if [[ -n "$artifact" ]]; then
+            gh run download "$run" -n allure-history -D report-history
+            break
+          fi
+        done
+    - name: Assemble report inputs and branch coverage summary
+      run: |
+        python3 scripts/practice-8-report.py report-input report-data report-history
+        cat report-data/checks.md >> "$GITHUB_STEP_SUMMARY"
+    - name: Generate the Allure report
+      run: |
+        curl --fail --silent --show-error --retry 3 -o allure.tgz \
+          https://repo.maven.apache.org/maven2/io/qameta/allure/allure-commandline/2.29.0/allure-commandline-2.29.0.tgz
+        tar -xzf allure.tgz
+        allure-2.29.0/bin/allure generate report-data/allure-results -o allure-report
+    - name: Publish Allure
+      uses: actions/upload-artifact@v4
+      with:
+        name: allure-report
+        path: allure-report/
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 30
+    - name: Save coverage summary
+      uses: actions/upload-artifact@v4
+      with:
+        name: practice-8-coverage
+        path: |
+          report-data/coverage.json
+          report-data/checks.md
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 30
+    - name: Check report completeness
+      shell: bash
+      run: |
+        if [[ -s report-data/missing.txt ]]; then
+          cat report-data/missing.txt
+          exit 1
+        fi
+    - name: Upload Allure history
+      uses: actions/upload-artifact@v4
+      with:
+        name: allure-history
+        path: allure-report/history/
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 30
 
   frontend-dashboard:
     runs-on: ubuntu-latest
